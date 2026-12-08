@@ -1,5 +1,0 @@
-<resources>
-    <string name="app_name">Расписание уроков</string>
-    <string name="widget_label">Расписание уроков</string>
-    <string name="widget_description">Текущий урок, перемена и расписание дня</string>
-</resources>
