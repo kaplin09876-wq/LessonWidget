@@ -29,11 +29,15 @@ object Presenter {
     private val HHMM = DateTimeFormatter.ofPattern("HH:mm")
 
     private val DATE_RU = DateTimeFormatter.ofPattern("EEE, d MMMM", Locale.forLanguageTag("ru"))
+    private val DATE_RU_SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("ru"))
 
     fun hhmm(t: LocalTime): String = HHMM.format(t)
 
     /** «Завтра · вт, 8 декабря» */
     fun tomorrowHeader(date: LocalDate): String = "Завтра · ${DATE_RU.format(date)}"
+
+    /** «Завтра · 8 дек.» — для узких виджетов */
+    fun tomorrowHeaderShort(date: LocalDate): String = "Завтра · ${DATE_RU_SHORT.format(date)}"
 
     fun panel(state: State): Panel = when (state) {
         State.NoSchedule -> Panel("Расписание не задано", "Откройте приложение", "", false, 0, 1)

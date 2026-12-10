@@ -23,8 +23,6 @@ object AppearanceRepository {
     private val PROGRESS = intPreferencesKey("progress_color")
     private val PHOTO = stringPreferencesKey("photo_path")
     private val DIM = intPreferencesKey("dim_pct")
-    private val STICKER = stringPreferencesKey("sticker_path")
-    private val STICKER_SIZE = intPreferencesKey("sticker_size_dp")
 
     suspend fun load(ctx: Context): WidgetAppearance {
         val p = ctx.applicationContext.appearanceStore.data.first()
@@ -39,8 +37,6 @@ object AppearanceRepository {
             progressColor = p[PROGRESS] ?: d.progressColor,
             photoPath = p[PHOTO],
             dimPct = p[DIM] ?: d.dimPct,
-            stickerPath = p[STICKER],
-            stickerSizeDp = p[STICKER_SIZE] ?: d.stickerSizeDp,
         )
     }
 
@@ -55,8 +51,6 @@ object AppearanceRepository {
             it[PROGRESS] = a.progressColor
             if (a.photoPath != null) it[PHOTO] = a.photoPath else it.remove(PHOTO)
             it[DIM] = a.dimPct
-            if (a.stickerPath != null) it[STICKER] = a.stickerPath else it.remove(STICKER)
-            it[STICKER_SIZE] = a.stickerSizeDp
         }
     }
 }

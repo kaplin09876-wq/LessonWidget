@@ -5,36 +5,65 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max
 
 /**
- * Лаунчер не имеет доступа к content:// URI из галереи, а временное разрешение picker'а живёт недолго.
- * Поэтому выбранную картинку один раз уменьшаем, поворачиваем по EXIF и сохраняем в filesDir.
- * Путь к файлу и хранится в настройках.
+ * Работа с картинками из галереи:
+ *  - importPhoto: копия фото для фона виджета во внутреннем хранилище (лаунчер не видит content:// URI);
+ *  - toJpegBase64: JPEG в Base64 для отправки в Gemini.
+ * Оба варианта уменьшают картинку и поворачивают её по EXIF.
  */
 object ImageStore {
     private const val PREFIX_PHOTO = "photo-"
-    private const val PREFIX_STICKER = "sticker-"
+    private const val LEGACY_PREFIX_STICKER = "sticker-" // старые файлы удалённой функции стикера
 
     /** @return абсолютный путь сохранённого файла или null, если картинку не удалось прочитать. */
-    suspend fun import(ctx: Context, uri: Uri, isPhoto: Boolean, maxPx: Int): String? =
+    suspend fun importPhoto(ctx: Context, uri: Uri, maxPx: Int): String? = withContext(Dispatchers.IO) {
+        val bmp = decode(ctx, uri, maxPx) ?: return@withContext null
+        try {
+            val file = File(ctx.filesDir, PREFIX_PHOTO + System.currentTimeMillis() + ".jpg")
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            file.absolutePath
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** JPEG (длинная сторона ≤ maxPx) → Base64 без переносов строк. */
+    suspend fun toJpegBase64(ctx: Context, uri: Uri, maxPx: Int, quality: Int): String? =
         withContext(Dispatchers.IO) {
-            try {
-                val cr = ctx.contentResolver
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            val bmp = decode(ctx, uri, maxPx) ?: return@withContext null
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }
 
-                var sample = 1
-                while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-                    ?: return@withContext null
+    /** Удаляет сохранённые фото, кроме перечисленных (и остатки старых стикеров). */
+    suspend fun cleanup(ctx: Context, keep: Set<String>) = withContext(Dispatchers.IO) {
+        ctx.filesDir.listFiles()?.forEach {
+            val ours = it.name.startsWith(PREFIX_PHOTO) || it.name.startsWith(LEGACY_PREFIX_STICKER)
+            if (ours && it.absolutePath !in keep) it.delete()
+        }
+    }
 
+    private fun decode(ctx: Context, uri: Uri, maxPx: Int): Bitmap? = try {
+        val cr = ctx.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            null
+        } else {
+            var sample = 1
+            while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            if (bmp != null) {
                 val degrees = cr.openInputStream(uri)?.use { stream ->
                     when (ExifInterface(stream).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL,
@@ -53,27 +82,10 @@ object ImageStore {
                     }
                     bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
                 }
-
-                val file = File(
-                    ctx.filesDir,
-                    (if (isPhoto) PREFIX_PHOTO else PREFIX_STICKER) + System.currentTimeMillis() +
-                        if (isPhoto) ".jpg" else ".png",
-                )
-                file.outputStream().use {
-                    if (isPhoto) bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
-                    else bmp.compress(Bitmap.CompressFormat.PNG, 100, it) // PNG сохраняет прозрачность стикера
-                }
-                file.absolutePath
-            } catch (e: Exception) {
-                null
             }
+            bmp
         }
-
-    /** Удаляет сохранённые картинки, кроме перечисленных. */
-    suspend fun cleanup(ctx: Context, keep: Set<String>) = withContext(Dispatchers.IO) {
-        ctx.filesDir.listFiles()?.forEach {
-            val ours = it.name.startsWith(PREFIX_PHOTO) || it.name.startsWith(PREFIX_STICKER)
-            if (ours && it.absolutePath !in keep) it.delete()
-        }
+    } catch (e: Exception) {
+        null
     }
 }

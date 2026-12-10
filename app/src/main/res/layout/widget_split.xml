@@ -96,11 +96,28 @@
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
+            <!-- Одна или две колонки (вторая — для длинного списка на завтра) -->
             <LinearLayout
-                android:id="@+id/cards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/cards"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:id="@+id/cards2"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/right_note"
@@ -111,15 +128,4 @@
                 android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
-
-    <!-- Стикер в правом нижнем углу (статичная картинка) -->
-    <ImageView
-        android:id="@+id/sticker"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="6dp"
-        android:adjustViewBounds="true"
-        android:importantForAccessibility="no"
-        android:visibility="gone" />
 </FrameLayout>

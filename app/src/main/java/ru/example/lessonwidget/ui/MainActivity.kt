@@ -29,8 +29,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.example.lessonwidget.R
 import ru.example.lessonwidget.data.AppearanceRepository
+import ru.example.lessonwidget.data.GeminiClient
 import ru.example.lessonwidget.data.ImageStore
 import ru.example.lessonwidget.data.ScheduleRepository
+import ru.example.lessonwidget.data.SettingsRepository
 import ru.example.lessonwidget.domain.DefaultSchedule
 import ru.example.lessonwidget.domain.Presenter
 import ru.example.lessonwidget.domain.Schedule
@@ -46,34 +48,43 @@ class MainActivity : AppCompatActivity() {
 
     private var saved: Schedule? = null
     private var ap = WidgetAppearance()
-    private lateinit var btnExact: Button
     private var renderAppearance: () -> Unit = {}
+
+    private lateinit var jsonEdit: EditText
+    private lateinit var errorsView: TextView
+    private lateinit var btnExact: Button
+    private lateinit var apiKeyEdit: EditText
+    private lateinit var modelEdit: EditText
+    private lateinit var btnRecognize: Button
+    private lateinit var aiProgress: ProgressBar
+    private var aiSettingsLoaded = false
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (!granted) {
-                Toast.makeText(
-                    this, "Без разрешения уведомления об уроках показываться не будут", Toast.LENGTH_LONG,
-                ).show()
+                toast("Без разрешения уведомления об уроках показываться не будут", long = true)
             }
         }
 
     // Системный Photo Picker: разрешения на доступ к галерее не нужны.
-    private val pickPhoto =
+    private val pickBackground =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) importImage(uri, isPhoto = true)
+            if (uri != null) importBackground(uri)
         }
-    private val pickSticker =
+    private val pickScheduleImage =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) importImage(uri, isPhoto = false)
+            if (uri != null) recognizeSchedule(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        jsonEdit = findViewById(R.id.json)
+        errorsView = findViewById(R.id.errors)
         btnExact = findViewById(R.id.btn_exact)
 
         setupSchedule(savedInstanceState)
+        setupAiImport()
         setupAppearance()
 
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
@@ -91,39 +102,43 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) View.VISIBLE else View.GONE
     }
 
+    override fun onStop() {
+        super.onStop()
+        saveAiSettings()
+    }
+
+    private fun toast(text: String, long: Boolean = false) =
+        Toast.makeText(this, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+
     // ───────────────────────── Расписание ─────────────────────────
 
+    private fun validate(): Schedule? {
+        val r = ScheduleParser.parse(jsonEdit.text.toString())
+        errorsView.text = if (r.errors.isEmpty()) "✓ Расписание корректно"
+        else r.errors.joinToString("\n") { "• $it" }
+        return r.schedule
+    }
+
     private fun setupSchedule(savedInstanceState: Bundle?) {
-        val json = findViewById<EditText>(R.id.json)
-        val errors = findViewById<TextView>(R.id.errors)
         val pTitle = findViewById<TextView>(R.id.pv_title)
         val pDetail = findViewById<TextView>(R.id.pv_detail)
         val pNext = findViewById<TextView>(R.id.pv_next)
         val pBar = findViewById<ProgressBar>(R.id.pv_progress)
 
-        fun validate(): Schedule? {
-            val r = ScheduleParser.parse(json.text.toString())
-            errors.text = if (r.errors.isEmpty()) "✓ Расписание корректно"
-            else r.errors.joinToString("\n") { "• $it" }
-            return r.schedule
-        }
-
         findViewById<Button>(R.id.btn_check).setOnClickListener { validate() }
-        findViewById<Button>(R.id.btn_sample).setOnClickListener { json.setText(DefaultSchedule.JSON) }
+        findViewById<Button>(R.id.btn_sample).setOnClickListener { jsonEdit.setText(DefaultSchedule.JSON) }
         findViewById<Button>(R.id.btn_save).setOnClickListener {
             val schedule = validate() ?: return@setOnClickListener
             lifecycleScope.launch {
-                ScheduleRepository.save(applicationContext, json.text.toString())
+                ScheduleRepository.save(applicationContext, jsonEdit.text.toString())
                 saved = schedule
                 WidgetUpdater.updateAll(applicationContext, rescheduleReminders = true)
-                Toast.makeText(this@MainActivity, "Сохранено", Toast.LENGTH_SHORT).show()
+                toast("Сохранено")
             }
         }
         findViewById<Button>(R.id.btn_test_notify).setOnClickListener {
             val sent = NotificationHelper.showLessonReminder(this, "Математика", "204", 0)
-            if (!sent) {
-                Toast.makeText(this, "Уведомления запрещены — включите их в настройках приложения", Toast.LENGTH_LONG).show()
-            }
+            if (!sent) toast("Уведомления запрещены — включите их в настройках приложения", long = true)
         }
         btnExact.setOnClickListener {
             if (Build.VERSION.SDK_INT >= 31) {
@@ -135,7 +150,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val text = ScheduleRepository.loadJson(applicationContext)
-            if (savedInstanceState == null) json.setText(text)
+            if (savedInstanceState == null) jsonEdit.setText(text)
             saved = ScheduleParser.parse(text).schedule
             WidgetUpdater.updateAll(applicationContext, rescheduleReminders = true)
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -153,17 +168,80 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ───────────────────── Импорт расписания с фото (Gemini) ─────────────────────
+
+    private fun setupAiImport() {
+        apiKeyEdit = findViewById(R.id.api_key)
+        modelEdit = findViewById(R.id.model_name)
+        btnRecognize = findViewById(R.id.btn_recognize)
+        aiProgress = findViewById(R.id.ai_progress)
+
+        lifecycleScope.launch {
+            val s = SettingsRepository.load(applicationContext)
+            apiKeyEdit.setText(s.apiKey)
+            modelEdit.setText(s.model)
+            aiSettingsLoaded = true
+        }
+
+        btnRecognize.setOnClickListener {
+            if (apiKeyEdit.text.toString().isBlank()) {
+                toast("Сначала введите API-ключ Gemini", long = true)
+                return@setOnClickListener
+            }
+            saveAiSettings()
+            pickScheduleImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
+
+    /** Ключ и модель — в DataStore (приватное хранилище, исключено из бэкапа). */
+    private fun saveAiSettings() {
+        if (!aiSettingsLoaded) return
+        val key = apiKeyEdit.text.toString()
+        val model = modelEdit.text.toString()
+        lifecycleScope.launch { SettingsRepository.save(applicationContext, key, model) }
+    }
+
+    private fun setBusy(busy: Boolean) {
+        aiProgress.visibility = if (busy) View.VISIBLE else View.GONE
+        btnRecognize.isEnabled = !busy
+    }
+
+    private fun recognizeSchedule(uri: Uri) {
+        val key = apiKeyEdit.text.toString().trim()
+        val model = modelEdit.text.toString().trim().ifEmpty { GeminiClient.DEFAULT_MODEL }
+        lifecycleScope.launch {
+            setBusy(true) // крутилка, пока идёт запрос
+            try {
+                val base64 = ImageStore.toJpegBase64(applicationContext, uri, maxPx = 2048, quality = 85)
+                if (base64 == null) {
+                    toast("Не удалось прочитать изображение", long = true)
+                    return@launch
+                }
+                when (val result = GeminiClient.parseSchedule(key, model, base64)) {
+                    is GeminiClient.Result.Ok -> {
+                        jsonEdit.setText(result.json) // сразу вставляем в поле расписания
+                        validate()
+                        toast("Расписание распознано. Проверьте его и нажмите «Сохранить»", long = true)
+                    }
+                    is GeminiClient.Result.Error -> toast(result.message, long = true)
+                }
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
     // ───────────────────────── Внешний вид ─────────────────────────
 
-    /** Копируем картинку из галереи во внутреннее хранилище: лаунчер не видит content:// URI. */
-    private fun importImage(uri: Uri, isPhoto: Boolean) {
+    /** Копируем фото из галереи во внутреннее хранилище: лаунчер не видит content:// URI. */
+    private fun importBackground(uri: Uri) {
         lifecycleScope.launch {
-            val path = ImageStore.import(applicationContext, uri, isPhoto, maxPx = if (isPhoto) 1280 else 512)
+            val path = ImageStore.importPhoto(applicationContext, uri, maxPx = 1280)
             if (path == null) {
-                Toast.makeText(this@MainActivity, "Не удалось открыть изображение", Toast.LENGTH_LONG).show()
+                toast("Не удалось открыть изображение", long = true)
                 return@launch
             }
-            ap = if (isPhoto) ap.copy(photoPath = path) else ap.copy(stickerPath = path)
+            ap = ap.copy(photoPath = path)
             renderAppearance()
         }
     }
@@ -176,9 +254,6 @@ class MainActivity : AppCompatActivity() {
         val photoStatus = findViewById<TextView>(R.id.photo_status)
         val dim = findViewById<SeekBar>(R.id.ap_dim)
         val dimLabel = findViewById<TextView>(R.id.ap_dim_label)
-        val stickerStatus = findViewById<TextView>(R.id.sticker_status)
-        val stickerSize = findViewById<SeekBar>(R.id.ap_sticker_size)
-        val stickerLabel = findViewById<TextView>(R.id.ap_sticker_label)
         val swBg = findViewById<View>(R.id.sw_bg)
         val swText = findViewById<View>(R.id.sw_text)
         val swProgress = findViewById<View>(R.id.sw_progress)
@@ -201,11 +276,6 @@ class MainActivity : AppCompatActivity() {
             dim.isEnabled = ap.photoPath != null
             dim.progress = ap.dimPct
             dimLabel.text = "Затемнение фона: ${ap.dimPct}%"
-
-            stickerStatus.text = if (ap.stickerPath != null) "Стикер выбран" else "Стикер не выбран"
-            stickerSize.isEnabled = ap.stickerPath != null
-            stickerSize.progress = ap.stickerSizeDp
-            stickerLabel.text = "Размер стикера: ${ap.stickerSizeDp} dp"
 
             swBg.setBackgroundColor(ap.bgColor)
             swText.setBackgroundColor(ap.textColor)
@@ -233,23 +303,16 @@ class MainActivity : AppCompatActivity() {
         corner.onUserChange { ap = ap.copy(cornerDp = it); render() }
         transparency.onUserChange { ap = ap.copy(bgTransparencyPct = it); render() }
         dim.onUserChange { ap = ap.copy(dimPct = it); render() }
-        stickerSize.onUserChange { ap = ap.copy(stickerSizeDp = it); render() }
         system.setOnCheckedChangeListener { _, checked ->
             ap = ap.copy(useSystemColors = checked)
             render()
         }
 
         findViewById<Button>(R.id.btn_photo_pick).setOnClickListener {
-            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            pickBackground.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         findViewById<Button>(R.id.btn_photo_clear).setOnClickListener {
             ap = ap.copy(photoPath = null); render()
-        }
-        findViewById<Button>(R.id.btn_sticker_pick).setOnClickListener {
-            pickSticker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
-        findViewById<Button>(R.id.btn_sticker_clear).setOnClickListener {
-            ap = ap.copy(stickerPath = null); render()
         }
 
         findViewById<Button>(R.id.btn_preset_dark).setOnClickListener {
@@ -283,8 +346,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_apply).setOnClickListener {
             lifecycleScope.launch {
                 AppearanceRepository.save(applicationContext, ap)
-                // удаляем неиспользуемые копии картинок
-                ImageStore.cleanup(applicationContext, setOfNotNull(ap.photoPath, ap.stickerPath))
+                ImageStore.cleanup(applicationContext, setOfNotNull(ap.photoPath)) // убрать неиспользуемые копии
                 val ids = AppWidgetManager.getInstance(this@MainActivity)
                     .getAppWidgetIds(ComponentName(this@MainActivity, ScheduleWidgetProvider::class.java))
                 // принудительное обновление всех виджетов на экране
@@ -293,11 +355,7 @@ class MainActivity : AppCompatActivity() {
                         .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                         .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
                 )
-                Toast.makeText(
-                    this@MainActivity,
-                    if (ids.isEmpty()) "Сохранено. Добавьте виджет на главный экран" else "Применено",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                toast(if (ids.isEmpty()) "Сохранено. Добавьте виджет на главный экран" else "Применено")
             }
         }
     }

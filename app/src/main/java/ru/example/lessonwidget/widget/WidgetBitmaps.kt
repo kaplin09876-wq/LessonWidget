@@ -109,14 +109,4 @@ object WidgetBitmaps {
         cachedBitmap = bmp
         return bmp
     }
-
-    /** Стикер, вписанный в квадрат sizeDp×sizeDp (в пикселях экрана), с сохранением прозрачности. */
-    fun sticker(path: String, sizeDp: Int, density: Float): Bitmap? {
-        if (!File(path).exists()) return null
-        val src = BitmapFactory.decodeFile(path) ?: return null
-        val target = (sizeDp * density).toInt().coerceAtLeast(16)
-        val k = target.toFloat() / max(src.width, src.height)
-        if (k >= 1f) return src
-        return Bitmap.createScaledBitmap(src, (src.width * k).toInt().coerceAtLeast(1), (src.height * k).toInt().coerceAtLeast(1), true)
-    }
 }
