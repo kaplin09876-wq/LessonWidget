@@ -2,6 +2,7 @@ package ru.example.lessonwidget.ui
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.DatePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -24,9 +25,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONException
 import ru.example.lessonwidget.R
 import ru.example.lessonwidget.data.AppearanceRepository
 import ru.example.lessonwidget.data.GeminiClient
@@ -36,13 +40,16 @@ import ru.example.lessonwidget.data.SettingsRepository
 import ru.example.lessonwidget.domain.DefaultSchedule
 import ru.example.lessonwidget.domain.Presenter
 import ru.example.lessonwidget.domain.Schedule
+import ru.example.lessonwidget.domain.ScheduleEditor
 import ru.example.lessonwidget.domain.ScheduleEngine
 import ru.example.lessonwidget.domain.ScheduleParser
 import ru.example.lessonwidget.domain.WidgetAppearance
 import ru.example.lessonwidget.notify.NotificationHelper
 import ru.example.lessonwidget.widget.ScheduleWidgetProvider
 import ru.example.lessonwidget.widget.WidgetUpdater
+import java.time.LocalDate
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 class MainActivity : AppCompatActivity() {
 
@@ -52,6 +59,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var jsonEdit: EditText
     private lateinit var errorsView: TextView
+    private lateinit var overridesInfo: TextView
     private lateinit var btnExact: Button
     private lateinit var apiKeyEdit: EditText
     private lateinit var modelEdit: EditText
@@ -81,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         jsonEdit = findViewById(R.id.json)
         errorsView = findViewById(R.id.errors)
+        overridesInfo = findViewById(R.id.overrides_info)
         btnExact = findViewById(R.id.btn_exact)
 
         setupSchedule(savedInstanceState)
@@ -116,7 +125,81 @@ class MainActivity : AppCompatActivity() {
         val r = ScheduleParser.parse(jsonEdit.text.toString())
         errorsView.text = if (r.errors.isEmpty()) "✓ Расписание корректно"
         else r.errors.joinToString("\n") { "• $it" }
+        updateOverridesInfo()
         return r.schedule
+    }
+
+    /** Строка «Замены на даты: …» под редактором. */
+    private fun updateOverridesInfo() {
+        overridesInfo.text = try {
+            val dates = ScheduleEditor.overrideDates(jsonEdit.text.toString())
+            if (dates.isEmpty()) "Замен нет — действует базовое расписание"
+            else "Замены на даты (${dates.size}): ${dates.joinToString(", ")}"
+        } catch (e: JSONException) {
+            ""
+        }
+    }
+
+    private fun saveSchedule(schedule: Schedule) {
+        lifecycleScope.launch {
+            ScheduleRepository.save(applicationContext, jsonEdit.text.toString())
+            saved = schedule
+            WidgetUpdater.updateAll(applicationContext, rescheduleReminders = true)
+            toast("Сохранено")
+        }
+    }
+
+    // ───────────── Замены (overrides) ─────────────
+
+    /** Добавляет/обновляет замену на [date], не трогая базовое расписание и остальные замены. */
+    private fun mergeOverride(date: LocalDate, lessons: JSONArray) {
+        val updated = try {
+            ScheduleEditor.upsertOverride(jsonEdit.text.toString(), date, lessons)
+        } catch (e: JSONException) {
+            toast("Поле расписания содержит некорректный JSON. Исправьте его и повторите распознавание", long = true)
+            return
+        }
+        jsonEdit.setText(updated)
+        validate()
+        val shown = date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+        toast("Замена на $shown добавлена (уроков: ${lessons.length()}). Проверьте и нажмите «Сохранить»", long = true)
+    }
+
+    /** Дату с фото не удалось прочитать — спрашиваем пользователя. */
+    private fun askOverrideDate(lessons: JSONArray) {
+        val now = LocalDate.now()
+        DatePickerDialog(
+            this,
+            { _, year, month, day -> mergeOverride(LocalDate.of(year, month + 1, day), lessons) },
+            now.year, now.monthValue - 1, now.dayOfMonth,
+        ).apply { setTitle("Дата на фото не распознана — выберите дату замены") }.show()
+    }
+
+    private fun confirmClearOverrides() {
+        val text = jsonEdit.text.toString()
+        val count = try {
+            ScheduleEditor.overrideDates(text).size
+        } catch (e: JSONException) {
+            toast("Поле расписания содержит некорректный JSON", long = true)
+            return
+        }
+        if (count == 0) {
+            toast("Замен нет")
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Очистить замены?")
+            .setMessage("Будет удалено замен: $count. Останется базовое расписание по дням недели; расписание сохранится сразу.")
+            .setPositiveButton("Очистить") { _, _ ->
+                try {
+                    jsonEdit.setText(ScheduleEditor.clearOverrides(jsonEdit.text.toString()))
+                    validate()?.let { saveSchedule(it) }
+                } catch (e: JSONException) {
+                    toast("Поле расписания содержит некорректный JSON", long = true)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun setupSchedule(savedInstanceState: Bundle?) {
@@ -128,14 +211,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_check).setOnClickListener { validate() }
         findViewById<Button>(R.id.btn_sample).setOnClickListener { jsonEdit.setText(DefaultSchedule.JSON) }
         findViewById<Button>(R.id.btn_save).setOnClickListener {
-            val schedule = validate() ?: return@setOnClickListener
-            lifecycleScope.launch {
-                ScheduleRepository.save(applicationContext, jsonEdit.text.toString())
-                saved = schedule
-                WidgetUpdater.updateAll(applicationContext, rescheduleReminders = true)
-                toast("Сохранено")
-            }
+            validate()?.let { saveSchedule(it) }
         }
+        findViewById<Button>(R.id.btn_clear_overrides).setOnClickListener { confirmClearOverrides() }
         findViewById<Button>(R.id.btn_test_notify).setOnClickListener {
             val sent = NotificationHelper.showLessonReminder(this, "Математика", "204", 0)
             if (!sent) toast("Уведомления запрещены — включите их в настройках приложения", long = true)
@@ -151,6 +229,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val text = ScheduleRepository.loadJson(applicationContext)
             if (savedInstanceState == null) jsonEdit.setText(text)
+            updateOverridesInfo()
             saved = ScheduleParser.parse(text).schedule
             WidgetUpdater.updateAll(applicationContext, rescheduleReminders = true)
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -217,11 +296,11 @@ class MainActivity : AppCompatActivity() {
                     toast("Не удалось прочитать изображение", long = true)
                     return@launch
                 }
-                when (val result = GeminiClient.parseSchedule(key, model, base64)) {
+                when (val result = GeminiClient.parseDay(key, model, base64)) {
                     is GeminiClient.Result.Ok -> {
-                        jsonEdit.setText(result.json) // сразу вставляем в поле расписания
-                        validate()
-                        toast("Расписание распознано. Проверьте его и нажмите «Сохранить»", long = true)
+                        // Не перезаписываем расписание: добавляем/обновляем запись в overrides на дату с фото
+                        val date = result.date?.let { ScheduleEditor.parseDate(it) }
+                        if (date != null) mergeOverride(date, result.lessons) else askOverrideDate(result.lessons)
                     }
                     is GeminiClient.Result.Error -> toast(result.message, long = true)
                 }

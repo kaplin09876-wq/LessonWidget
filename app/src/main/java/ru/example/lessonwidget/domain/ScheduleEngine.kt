@@ -38,11 +38,19 @@ data class Snapshot(
 /** Чистая функция «расписание + время → состояние». Без Android-зависимостей. */
 object ScheduleEngine {
 
+    /**
+     * Уроки на дату. Приоритет:
+     *  1. замена на эту дату из блока `overrides` (пустой список [] = на эту дату уроков нет);
+     *  2. базовое расписание по дню недели из блока `days`;
+     *  3. null — день не описан (выходной).
+     * Используется и для сегодня, и для «завтра» в виджете, и для уведомлений.
+     */
+    fun lessonsFor(schedule: Schedule, date: LocalDate): List<Lesson>? =
+        schedule.overrides[date] ?: schedule.days[date.dayOfWeek]
+
     fun tomorrow(schedule: Schedule, today: LocalDate): TomorrowSchedule {
         val date = today.plusDays(1)
-        val lessons = (schedule.overrides[date] ?: schedule.days[date.dayOfWeek])
-            .orEmpty()
-            .filter { !it.cancelled }
+        val lessons = lessonsFor(schedule, date).orEmpty().filter { !it.cancelled }
         return TomorrowSchedule(date, lessons)
     }
 
@@ -56,7 +64,7 @@ object ScheduleEngine {
         val midnight = date.plusDays(1).atStartOfDay(zone).toInstant()
         val tomorrow = tomorrow(schedule, date)
 
-        val lessons = schedule.overrides[date] ?: schedule.days[date.dayOfWeek]
+        val lessons = lessonsFor(schedule, date)
             ?: return Snapshot(State.DayOff, emptyList(), -1, midnight, tomorrow = tomorrow)
 
         val active = lessons.filter { !it.cancelled }
