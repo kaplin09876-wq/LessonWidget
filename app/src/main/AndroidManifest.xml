@@ -54,6 +54,19 @@
                 android:resource="@xml/schedule_widget_info" />
         </receiver>
 
+        <!-- Большой виджет (4×3). Тики, перезагрузка и т.п. обрабатывает основной ScheduleWidgetProvider -->
+        <receiver
+            android:name=".widget.ScheduleWidgetLargeProvider"
+            android:exported="true"
+            android:label="@string/widget_label_large">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_info_large" />
+        </receiver>
+
         <!-- Напоминания «за 2 минуты» и ночной пересчёт; вызывается только нашими PendingIntent -->
         <receiver
             android:name=".notify.ReminderReceiver"

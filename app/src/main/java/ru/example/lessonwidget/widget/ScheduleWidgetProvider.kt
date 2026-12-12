@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class ScheduleWidgetProvider : AppWidgetProvider() {
+open class ScheduleWidgetProvider : AppWidgetProvider() {
 
     /** Системное обновление, кнопка «Применить» в приложении (ACTION_APPWIDGET_UPDATE), добавление виджета. */
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -24,8 +24,9 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         refresh(context, rescheduleReminders = false)
     }
 
+    /** Удалён последний виджет ЭТОГО типа; будильник отменяется в updateAll, только если нет виджетов и другого типа. */
     override fun onDisabled(context: Context) {
-        ScheduleAlarm.cancel(context)
+        refresh(context, rescheduleReminders = false)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -42,7 +43,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun refresh(context: Context, rescheduleReminders: Boolean) {
+    protected fun refresh(context: Context, rescheduleReminders: Boolean) {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {

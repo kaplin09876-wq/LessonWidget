@@ -45,7 +45,6 @@ import ru.example.lessonwidget.domain.ScheduleEngine
 import ru.example.lessonwidget.domain.ScheduleParser
 import ru.example.lessonwidget.domain.WidgetAppearance
 import ru.example.lessonwidget.notify.NotificationHelper
-import ru.example.lessonwidget.widget.ScheduleWidgetProvider
 import ru.example.lessonwidget.widget.WidgetUpdater
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -426,15 +425,20 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 AppearanceRepository.save(applicationContext, ap)
                 ImageStore.cleanup(applicationContext, setOfNotNull(ap.photoPath)) // убрать неиспользуемые копии
-                val ids = AppWidgetManager.getInstance(this@MainActivity)
-                    .getAppWidgetIds(ComponentName(this@MainActivity, ScheduleWidgetProvider::class.java))
-                // принудительное обновление всех виджетов на экране
-                sendBroadcast(
-                    Intent(this@MainActivity, ScheduleWidgetProvider::class.java)
-                        .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
-                )
-                toast(if (ids.isEmpty()) "Сохранено. Добавьте виджет на главный экран" else "Применено")
+                // принудительное обновление всех виджетов на экране (оба типа)
+                val manager = AppWidgetManager.getInstance(this@MainActivity)
+                var total = 0
+                for (provider in WidgetUpdater.providers) {
+                    val ids = manager.getAppWidgetIds(ComponentName(this@MainActivity, provider))
+                    if (ids.isEmpty()) continue
+                    total += ids.size
+                    sendBroadcast(
+                        Intent(this@MainActivity, provider)
+                            .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+                    )
+                }
+                toast(if (total == 0) "Сохранено. Добавьте виджет на главный экран" else "Применено")
             }
         }
     }

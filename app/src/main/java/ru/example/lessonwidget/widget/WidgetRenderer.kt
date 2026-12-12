@@ -24,40 +24,42 @@ import kotlin.math.ceil
 
 /**
  * Split-layout: слева статус (заголовок, предмет, обратный отсчёт Chronometer, шкала),
- * справа — следующие уроки; после уроков — ВСЕ уроки на завтра.
+ * справа — список уроков.
  *
- * Правила адаптации:
- *  • ширина < 200 dp  → только левая часть (в состоянии «После уроков» — только список на завтра);
- *  • высота < 125 dp  → левая часть сжимается; в «После уроков» левая часть скрывается,
- *                       список на завтра занимает весь виджет (в две колонки);
- *  • правая колонка занимает всю доступную высоту: плотность подбирается автоматически —
- *    стеклянные карточки → стеклянные строки с бейджем кабинета → мини-строки (10 sp) →
- *    две колонки → «… ещё N»; оставшееся место распределяется между плашками;
- *  • пока идёт урок/перемена, справа 2–3 следующих урока (Snapshot.nextLessons), у каждого указан кабинет.
+ *  • «Идёт урок» / «Перемена» / «До уроков»: 2–3 следующих урока, КАЖДЫЙ на своей стеклянной плашке
+ *    (карточка из двух строк или, если не помещается, строка с бейджем кабинета).
+ *  • «После уроков»: ВСЕ уроки на завтра внутри ОДНОЙ общей стеклянной плашки (строки без своего фона);
+ *    если не помещаются в одну колонку — вторая колонка внутри той же плашки.
+ *  • Размер шрифта не уменьшается: карточка 11/13 sp, строка 12 sp, бейдж 11 sp.
+ *  • Ширина < 200 dp → только левая часть; «После уроков» на маленьком виджете (ширина < 200 dp или
+ *    высота < 125 dp) → левая часть скрыта, список на завтра занимает весь виджет.
  */
 object WidgetRenderer {
     private const val COMPACT_WIDTH_DP = 200
     private const val SHORT_HEIGHT_DP = 125
-    private const val PAD_H_DP = 10 // совпадает с paddingHorizontal в widget_split.xml
-    private const val PAD_V_DP = 6  // совпадает с paddingVertical в widget_split.xml
-    private const val HEADER_DP = 17
-    private const val NOTE_DP = 16
-    private const val MAX_EXTRA_DP = 10 // насколько можно «раздуть» плашку, чтобы заполнить колонку
+    private const val PAD_DP = 8        // = android:padding в widget_split.xml
+    private const val HEADER_DP = 17    // заголовок правой колонки
+    private const val NOTE_DP = 16      // строка «… ещё N»
+    private const val GLASS_PAD_DP = 4  // внутренний отступ общей плашки
+
+    // Оценки высоты элемента (dp, вместе с отступом между элементами)
+    private const val CARD_DP = 45      // стеклянная карточка: 2 строки (11 + 13 sp) + padding + зазор 4
+    private const val ROW_BOXED_DP = 22 // строка 12 sp на собственной плашке
+    private const val ROW_LINE_DP = 17  // строка 12 sp без фона (внутри общей плашки)
+    private const val MAX_EXTRA_DP = 10 // насколько можно «раздуть» плашки, чтобы заполнить колонку
+
     private const val TWO_COLUMNS_MIN_DP = 180
     private const val SHOW_RANGE_MIN_DP = 150
     private const val SHORT_HEADER_MAX_DP = 140
     private const val LEFT_PART = 11f
     private const val RIGHT_PART = 9f
 
-    /** Плотность списка; itemDp — оценка высоты одного элемента вместе с отступом. */
-    private enum class Tier(val itemDp: Int) { CARD(46), ROW(24), MINI(15) }
-
     private data class Right(
         val header: String,
         val shortHeader: String,
         val lessons: List<Lesson>,
         val note: String,
-        val showAll: Boolean, // true — выводим весь список (завтра), false — до 3 крупных плашек
+        val showAll: Boolean, // true — «После уроков»: весь список на завтра в одной плашке
     )
 
     fun build(ctx: Context, snap: Snapshot, widthDp: Int, heightDp: Int, ap: WidgetAppearance): RemoteViews {
@@ -67,7 +69,6 @@ object WidgetRenderer {
         val compactWidth = w < COMPACT_WIDTH_DP
         val short = h < SHORT_HEIGHT_DP
 
-        // «После уроков» на маленьком виджете: приоритет — список на завтра, а не текст
         val listOnly = snap.state == State.AfterSchool && (compactWidth || short)
         val showLeft = !listOnly
         val showRight = listOnly || !compactWidth
@@ -81,9 +82,9 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.root, openApp(ctx))
         applyBackground(rv, ap, photo, palette, w, h, scale)
 
-        val inner = w - 2 * PAD_H_DP
+        val inner = w - 2 * PAD_DP
         if (showLeft) {
-            val leftWidth = if (showRight) (inner * LEFT_PART / (LEFT_PART + RIGHT_PART)).toInt() - 8 else inner
+            val leftWidth = if (showRight) (inner * LEFT_PART / (LEFT_PART + RIGHT_PART)).toInt() - 6 else inner
             bindLeft(rv, snap, panel, palette, leftWidth, scale, short)
             if (!showRight) rv.setViewPadding(R.id.left, 0, 0, 0, 0)
         } else {
@@ -197,56 +198,110 @@ object WidgetRenderer {
         rv.setViewVisibility(R.id.cards2, View.GONE)
         rv.setViewVisibility(R.id.right_note, View.GONE)
 
-        val lessons = right.lessons
-        if (lessons.isEmpty()) {
+        if (right.lessons.isEmpty()) {
+            rv.setViewVisibility(R.id.list_glass, View.GONE)
             showNote(rv, right.note, p)
             return
         }
+        rv.setViewVisibility(R.id.list_glass, View.VISIBLE)
 
-        // вся высота виджета за вычетом отступов и заголовка — под список
-        val avail = heightDp - 2 * PAD_V_DP - (if (headerText.isBlank()) 0 else HEADER_DP)
-        val range = rightWidthDp >= SHOW_RANGE_MIN_DP
-        val twoCols = right.showAll && rightWidthDp >= TWO_COLUMNS_MIN_DP
-        val n = lessons.size
-
-        // 1) самая «богатая» плотность, при которой помещаются ВСЕ элементы
-        val tier = Tier.values().firstOrNull { n * it.itemDp <= avail }
-        if (tier != null) {
-            val extra = ((avail - n * tier.itemDp) / n).coerceIn(0, MAX_EXTRA_DP) // растягиваем плашки на свободное место
-            lessons.forEach { l ->
-                val view = when (tier) {
-                    Tier.CARD -> card(ctx, l, p, extra, density)
-                    Tier.ROW -> row(ctx, l, p, mini = false, showRange = range, extraDp = extra, density = density)
-                    Tier.MINI -> row(ctx, l, p, mini = true, showRange = false, extraDp = 0, density = density)
-                }
-                rv.addView(R.id.cards, view)
-            }
-            return
+        // Вся высота виджета за вычетом отступов и заголовка — под список.
+        // fontScale: при крупном системном шрифте элементы выше.
+        val avail = heightDp - 2 * PAD_DP - (if (headerText.isBlank()) 0 else HEADER_DP)
+        val fs = ctx.resources.configuration.fontScale.coerceAtLeast(1f)
+        if (right.showAll) {
+            bindTomorrow(ctx, rv, right.lessons, p, avail, fs, rightWidthDp, density)
+        } else {
+            bindNext(ctx, rv, right.lessons, p, avail, fs, rightWidthDp, density)
         }
-        // 2) мини-строки в две колонки (список на завтра на широком виджете)
-        if (twoCols && ceil(n / 2.0).toInt() * Tier.MINI.itemDp <= avail) {
-            fillColumns(ctx, rv, lessons, p, 2, density)
-            return
-        }
-        // 3) совсем не помещается: сколько влезает (+ «… ещё N» для списка на завтра)
-        val cols = if (twoCols) 2 else 1
-        val rows = ((avail - (if (right.showAll) NOTE_DP else 0)) / Tier.MINI.itemDp).coerceAtLeast(1)
-        val capacity = rows * cols
-        fillColumns(ctx, rv, lessons.take(capacity), p, cols, density)
-        if (right.showAll && n > capacity) showNote(rv, "… ещё ${n - capacity}", p)
     }
 
-    private fun fillColumns(ctx: Context, rv: RemoteViews, items: List<Lesson>, p: Palette, cols: Int, density: Float) {
+    /** «Идёт урок» / «Перемена»: каждый из 2–3 следующих уроков — на своей стеклянной плашке с кабинетом. */
+    private fun bindNext(
+        ctx: Context, rv: RemoteViews, lessons: List<Lesson>, p: Palette,
+        avail: Int, fs: Float, rightWidthDp: Int, density: Float,
+    ) {
+        setGlassContainer(rv, p, density, shared = false)
+        val n = lessons.size
+        val range = rightWidthDp >= SHOW_RANGE_MIN_DP
+        when {
+            n * CARD_DP * fs <= avail -> {
+                val extra = extraFor(avail.toFloat(), n, CARD_DP * fs)
+                lessons.forEach { rv.addView(R.id.cards, card(ctx, it, p, extra, density)) }
+            }
+            n * ROW_BOXED_DP * fs <= avail -> {
+                val extra = extraFor(avail.toFloat(), n, ROW_BOXED_DP * fs)
+                lessons.forEach { rv.addView(R.id.cards, row(ctx, it, p, boxed = true, range, extra, density)) }
+            }
+            else -> { // даже строки не помещаются: сколько влезает (минимум одна)
+                val cap = (avail / (ROW_BOXED_DP * fs)).toInt().coerceAtLeast(1)
+                lessons.take(cap).forEach { rv.addView(R.id.cards, row(ctx, it, p, boxed = true, range, 0, density)) }
+            }
+        }
+    }
+
+    /** «После уроков»: все уроки на завтра внутри ОДНОЙ общей стеклянной плашки. */
+    private fun bindTomorrow(
+        ctx: Context, rv: RemoteViews, lessons: List<Lesson>, p: Palette,
+        avail: Int, fs: Float, rightWidthDp: Int, density: Float,
+    ) {
+        setGlassContainer(rv, p, density, shared = true)
+        val inner = (avail - 2 * GLASS_PAD_DP).toFloat()
+        val rowH = ROW_LINE_DP * fs
+        val n = lessons.size
+        val twoCols = rightWidthDp >= TWO_COLUMNS_MIN_DP
+
+        fun range(cols: Int) = (rightWidthDp - 2 * GLASS_PAD_DP - (cols - 1) * 6) / cols >= SHOW_RANGE_MIN_DP
+
+        when {
+            n * rowH <= inner ->
+                fillTomorrow(ctx, rv, lessons, p, 1, range(1), extraFor(inner, n, rowH), density)
+            twoCols && ceil(n / 2.0) * rowH <= inner -> {
+                val rows = ceil(n / 2.0).toInt()
+                fillTomorrow(ctx, rv, lessons, p, 2, range(2), extraFor(inner, rows, rowH), density)
+            }
+            else -> {
+                // совсем не помещается: сколько влезает + «… ещё N»
+                val cols = if (twoCols) 2 else 1
+                val rows = ((inner - NOTE_DP) / rowH).toInt().coerceAtLeast(1)
+                val capacity = rows * cols
+                fillTomorrow(ctx, rv, lessons.take(capacity), p, cols, range(cols), 0, density)
+                if (n > capacity) showNote(rv, "… ещё ${n - capacity}", p)
+            }
+        }
+    }
+
+    private fun fillTomorrow(
+        ctx: Context, rv: RemoteViews, items: List<Lesson>, p: Palette,
+        cols: Int, showRange: Boolean, extraDp: Int, density: Float,
+    ) {
         val perColumn = if (cols == 2) ceil(items.size / 2.0).toInt() else items.size
         items.take(perColumn).forEach {
-            rv.addView(R.id.cards, row(ctx, it, p, mini = true, showRange = false, extraDp = 0, density = density))
+            rv.addView(R.id.cards, row(ctx, it, p, boxed = false, showRange, extraDp, density))
         }
         val second = items.drop(perColumn)
         if (second.isNotEmpty()) {
             rv.setViewVisibility(R.id.cards2, View.VISIBLE)
-            second.forEach {
-                rv.addView(R.id.cards2, row(ctx, it, p, mini = true, showRange = false, extraDp = 0, density = density))
-            }
+            second.forEach { rv.addView(R.id.cards2, row(ctx, it, p, boxed = false, showRange, extraDp, density)) }
+        }
+    }
+
+    /** Свободное место, делённое между элементами (dp), чтобы колонка заполнялась без пустот. */
+    private fun extraFor(availDp: Float, count: Int, itemDp: Float): Int =
+        ((availDp - count * itemDp) / count).toInt().coerceIn(0, MAX_EXTRA_DP)
+
+    /**
+     * shared=true — общая стеклянная плашка под весь список («После уроков»);
+     * shared=false — контейнер без фона, у каждого урока своя плашка («Идёт урок/Перемена»).
+     */
+    private fun setGlassContainer(rv: RemoteViews, p: Palette, density: Float, shared: Boolean) {
+        if (shared) {
+            rv.setInt(R.id.list_glass, "setBackgroundResource", glassBackground(p))
+            val pad = (GLASS_PAD_DP * density).toInt()
+            rv.setViewPadding(R.id.list_glass, pad, pad, pad, pad)
+        } else {
+            rv.setInt(R.id.list_glass, "setBackgroundColor", Color.TRANSPARENT)
+            rv.setViewPadding(R.id.list_glass, 0, 0, 0, 0)
         }
     }
 
@@ -257,7 +312,7 @@ object WidgetRenderer {
         rv.setTextColor(R.id.right_note, p.textSecondary)
     }
 
-    /** Крупная стеклянная плашка: время, название и цветной бейдж с кабинетом. */
+    /** Стеклянная карточка: время, название и цветной бейдж с кабинетом. */
     private fun card(ctx: Context, l: Lesson, p: Palette, extraDp: Int, density: Float): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_card)
         rv.setInt(R.id.card, "setBackgroundResource", glassBackground(p))
@@ -281,49 +336,39 @@ object WidgetRenderer {
     }
 
     /**
-     * Компактная строка в одну линию: «08:30 Математика 204».
-     * mini=false — 12 sp на стеклянной плашке, кабинет бейджем; mini=true — 10 sp без фона, кабинет цветным текстом.
+     * Строка в одну линию: «08:30 Математика [204]».
+     * boxed=true — на собственной стеклянной плашке; boxed=false — без фона (внутри общей плашки).
      */
     private fun row(
-        ctx: Context, l: Lesson, p: Palette, mini: Boolean, showRange: Boolean, extraDp: Int, density: Float,
+        ctx: Context, l: Lesson, p: Palette, boxed: Boolean, showRange: Boolean, extraDp: Int, density: Float,
     ): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_row)
-        val size = if (mini) 10f else 12f
         fun px(dp: Float) = (dp * density).toInt()
 
-        if (mini) {
-            rv.setInt(R.id.row, "setBackgroundColor", Color.TRANSPARENT)
-            rv.setViewPadding(R.id.row, px(2f), 0, px(2f), 0)
-        } else {
+        if (boxed) {
             rv.setInt(R.id.row, "setBackgroundResource", glassBackground(p))
             val v = px(2f + extraDp / 2f)
             rv.setViewPadding(R.id.row, px(6f), v, px(6f), v)
+        } else {
+            rv.setInt(R.id.row, "setBackgroundColor", Color.TRANSPARENT)
+            val v = px(extraDp / 2f)
+            rv.setViewPadding(R.id.row, px(2f), v, px(2f), v)
         }
 
         val time = if (showRange) "${Presenter.hhmm(l.start)}–${Presenter.hhmm(l.end)}" else Presenter.hhmm(l.start)
         rv.setTextViewText(R.id.row_time, time)
         rv.setTextColor(R.id.row_time, p.textSecondary)
-        rv.setTextViewTextSize(R.id.row_time, TypedValue.COMPLEX_UNIT_SP, size)
-
         rv.setTextViewText(R.id.row_subject, l.title)
         rv.setTextColor(R.id.row_subject, p.text)
-        rv.setTextViewTextSize(R.id.row_subject, TypedValue.COMPLEX_UNIT_SP, size)
 
         val room = l.room
-        rv.setViewVisibility(R.id.row_room, View.GONE)
-        rv.setViewVisibility(R.id.row_badge, View.GONE)
         if (room != null) {
-            if (mini) {
-                rv.setViewVisibility(R.id.row_room, View.VISIBLE)
-                rv.setTextViewText(R.id.row_room, room)
-                rv.setTextColor(R.id.row_room, p.accent)
-                rv.setTextViewTextSize(R.id.row_room, TypedValue.COMPLEX_UNIT_SP, size)
-            } else {
-                rv.setViewVisibility(R.id.row_badge, View.VISIBLE)
-                rv.setTextViewText(R.id.row_badge_text, room)
-                rv.setInt(R.id.row_badge_bg, "setColorFilter", p.accent)
-                rv.setTextColor(R.id.row_badge_text, onAccent(p))
-            }
+            rv.setViewVisibility(R.id.row_badge, View.VISIBLE)
+            rv.setTextViewText(R.id.row_badge_text, room)
+            rv.setInt(R.id.row_badge_bg, "setColorFilter", p.accent)
+            rv.setTextColor(R.id.row_badge_text, onAccent(p))
+        } else {
+            rv.setViewVisibility(R.id.row_badge, View.GONE)
         }
         return rv
     }

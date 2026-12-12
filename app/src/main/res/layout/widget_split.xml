@@ -16,8 +16,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="6dp">
+        android:padding="8dp">
 
         <!-- ЛЕВАЯ ЧАСТЬ (≈55 %): текущий статус -->
         <LinearLayout
@@ -83,7 +82,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="9"
-            android:gravity="center_vertical"
+            android:gravity="top"
             android:orientation="vertical">
 
             <TextView
@@ -97,27 +96,41 @@
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
-            <!-- Одна или две колонки (вторая — для длинного списка на завтра) -->
+            <!--
+              Контейнер списка: занимает всё место под заголовком.
+              «После уроков» — это ОБЩАЯ стеклянная плашка (фон ставится из кода);
+              «Идёт урок / Перемена» — фона нет, у каждого урока своя плашка.
+              Внутри одна или две колонки (вторая — для длинного списка на завтра).
+            -->
             <LinearLayout
+                android:id="@+id/list_glass"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
 
                 <LinearLayout
-                    android:id="@+id/cards"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical" />
+                    android:orientation="horizontal">
 
-                <LinearLayout
-                    android:id="@+id/cards2"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical"
-                    android:visibility="gone" />
+                    <LinearLayout
+                        android:id="@+id/cards"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical" />
+
+                    <LinearLayout
+                        android:id="@+id/cards2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView

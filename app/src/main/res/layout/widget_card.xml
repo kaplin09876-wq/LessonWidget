@@ -4,7 +4,7 @@
     android:id="@+id/card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="3dp"
+    android:layout_marginBottom="4dp"
     android:background="@drawable/bg_glass_plaque"
     android:gravity="center_vertical"
     android:orientation="horizontal"

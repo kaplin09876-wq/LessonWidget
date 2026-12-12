@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Компактная строка урока в одну линию: время · предмет · кабинет.
-  Кабинет — бейдж (обычная строка на стеклянной плашке) или цветной текст (мини-строка).
+  Строка урока в одну линию: время · предмет · кабинет (бейдж).
+  «Идёт урок / Перемена»: строка на своей стеклянной плашке (фон ставится из кода).
+  «После уроков»: строка без фона внутри общей плашки.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="1dp"
+    android:layout_marginBottom="2dp"
     android:gravity="center_vertical"
     android:orientation="horizontal">
 
@@ -31,18 +32,6 @@
         android:textSize="12sp"
         android:textStyle="bold" />
 
-    <!-- кабинет текстом (мини-строки) -->
-    <TextView
-        android:id="@+id/row_room"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
-        android:maxLines="1"
-        android:textColor="@color/widget_accent"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <!-- кабинет бейджем (строки на стеклянной плашке) -->
     <FrameLayout
         android:id="@+id/row_badge"
         android:layout_width="wrap_content"
