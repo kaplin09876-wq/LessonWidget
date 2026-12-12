@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Плашка урока: время + название слева, цветной бейдж с кабинетом справа -->
+<!-- Стеклянная плашка урока: время + название слева, цветной бейдж с кабинетом справа -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="4dp"
-    android:background="@drawable/bg_card_on_dark"
+    android:layout_marginBottom="3dp"
+    android:background="@drawable/bg_glass_plaque"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingHorizontal="8dp"

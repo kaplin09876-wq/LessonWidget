@@ -23,7 +23,9 @@ data class TomorrowSchedule(val date: LocalDate, val lessons: List<Lesson>)
  * @param currentIndex индекс идущего урока в [lessons] или -1
  * @param nextBoundary ближайший момент смены состояния: конец урока / конец перемены / начало первого урока / полночь.
  *                     Именно к нему привязывается обратный отсчёт Chronometer.
- * @param upcoming уроки, которые ещё не начались (для правой части виджета)
+ * @param nextLessons NextLessons: до [ScheduleEngine.NEXT_LESSONS_COUNT] ближайших уроков, которые ещё не начались
+ *                    (идёт урок — следующие за ним; перемена — следующий и за ним; до школы — первые).
+ *                    Для правой части виджета.
  * @param tomorrow расписание на завтра; заполняется для AfterSchool, DayOff и EmptyDay
  */
 data class Snapshot(
@@ -31,12 +33,15 @@ data class Snapshot(
     val lessons: List<Lesson>,
     val currentIndex: Int,
     val nextBoundary: Instant,
-    val upcoming: List<Lesson> = emptyList(),
+    val nextLessons: List<Lesson> = emptyList(),
     val tomorrow: TomorrowSchedule? = null,
 )
 
 /** Чистая функция «расписание + время → состояние». Без Android-зависимостей. */
 object ScheduleEngine {
+    /** Сколько следующих уроков показывать, пока идёт урок или перемена. */
+    const val NEXT_LESSONS_COUNT = 3
+
 
     /**
      * Уроки на дату. Приоритет:
@@ -83,11 +88,11 @@ object ScheduleEngine {
         val first = active.first()
         val last = active.last()
         var current: Lesson? = null
-        var upcoming: List<Lesson> = emptyList()
+        var nextLessons: List<Lesson> = emptyList()
 
         val state: State = when {
             t < sec(first.start) -> {
-                upcoming = active
+                nextLessons = active.take(NEXT_LESSONS_COUNT)
                 State.BeforeSchool(first, sec(first.start) - t)
             }
             t >= sec(last.end) -> State.AfterSchool
@@ -98,12 +103,12 @@ object ScheduleEngine {
                     val n = active.getOrNull(i + 1)
                     if (t >= sec(l.start) && t < sec(l.end)) {
                         current = l
-                        upcoming = active.drop(i + 1)
+                        nextLessons = active.drop(i + 1).take(NEXT_LESSONS_COUNT)
                         s = State.InLesson(l, t - sec(l.start), sec(l.end) - sec(l.start), n)
                         break
                     }
                     if (n != null && t >= sec(l.end) && t < sec(n.start)) {
-                        upcoming = active.drop(i + 1) // начинается со следующего урока
+                        nextLessons = active.drop(i + 1).take(NEXT_LESSONS_COUNT) // начинается со следующего урока
                         s = State.InBreak(n, sec(n.start) - t, sec(n.start) - sec(l.end))
                         break
                     }
@@ -114,7 +119,7 @@ object ScheduleEngine {
         val idx = current?.let { lessons.indexOf(it) } ?: -1
         return Snapshot(
             state, lessons, idx, boundary,
-            upcoming = upcoming,
+            nextLessons = nextLessons,
             tomorrow = if (state == State.AfterSchool) tomorrow else null,
         )
     }

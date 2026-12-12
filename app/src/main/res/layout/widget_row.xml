@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Компактная строка урока в одну линию: время · предмет · кабинет -->
+<!--
+  Компактная строка урока в одну линию: время · предмет · кабинет.
+  Кабинет — бейдж (обычная строка на стеклянной плашке) или цветной текст (мини-строка).
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row"
     android:layout_width="match_parent"
@@ -28,6 +31,7 @@
         android:textSize="12sp"
         android:textStyle="bold" />
 
+    <!-- кабинет текстом (мини-строки) -->
     <TextView
         android:id="@+id/row_room"
         android:layout_width="wrap_content"
@@ -37,4 +41,34 @@
         android:textColor="@color/widget_accent"
         android:textSize="12sp"
         android:textStyle="bold" />
+
+    <!-- кабинет бейджем (строки на стеклянной плашке) -->
+    <FrameLayout
+        android:id="@+id/row_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/row_badge_bg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/bg_badge" />
+
+        <TextView
+            android:id="@+id/row_badge_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="56dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="1dp"
+            android:textColor="@color/widget_text"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </FrameLayout>
 </LinearLayout>

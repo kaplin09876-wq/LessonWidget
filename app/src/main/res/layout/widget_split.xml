@@ -16,7 +16,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="horizontal"
-        android:padding="12dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp">
 
         <!-- ЛЕВАЯ ЧАСТЬ (≈55 %): текущий статус -->
         <LinearLayout
@@ -26,7 +27,7 @@
             android:layout_weight="11"
             android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingEnd="8dp">
+            android:paddingEnd="6dp">
 
             <TextView
                 android:id="@+id/title"
@@ -71,7 +72,7 @@
                 android:id="@+id/progress"
                 android:layout_width="match_parent"
                 android:layout_height="4dp"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:importantForAccessibility="no"
                 android:scaleType="fitXY" />
         </LinearLayout>
@@ -89,7 +90,7 @@
                 android:id="@+id/right_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="4dp"
+                android:layout_marginBottom="2dp"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/widget_text_secondary"
@@ -113,7 +114,7 @@
                     android:id="@+id/cards2"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:orientation="vertical"
                     android:visibility="gone" />
